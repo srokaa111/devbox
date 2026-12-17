@@ -4,8 +4,17 @@ resource "docker_image" "nginx" {
 }
 
 resource "docker_container" "proxy" {
-  name  = "${var.prefix}-proxy"
-  image = docker_image.nginx.image_id
+  name    = "${var.prefix}-proxy"
+  image   = docker_image.nginx.image_id
+  restart = "unless-stopped"
+
+  # Exercise the route through Nginx to an application replica.
+  healthcheck {
+    test     = ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+    interval = "5s"
+    timeout  = "3s"
+    retries  = 3
+  }
 
   networks_advanced {
     name = var.network_name

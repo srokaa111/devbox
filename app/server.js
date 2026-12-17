@@ -5,6 +5,12 @@ const port = 3000;
 const host = process.env.BIND_ADDRESS || '127.0.0.1';
 
 const server = http.createServer((request, response) => {
+  if (request.url === '/health') {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end('{"status":"ok"}\n');
+    return;
+  }
+
   if (process.env.DEVBOX_ENV) {
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({

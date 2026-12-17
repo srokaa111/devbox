@@ -9,7 +9,7 @@ Usage: ./devbox <command> [environment] [replicas]
 
   create NAME     Provision or reconcile an environment
   list            List configured environments and container counts
-  status NAME     Show Docker container states and published ports
+  status NAME     Show container health and ports; exit 1 if not ready
   plan NAME       Preview Terraform changes
   scale NAME N    Save a positive replica count and reconcile
   logs NAME       Show the last 50 log lines per container
@@ -64,16 +64,37 @@ fi
 
 valid_name "$name" || fail "Use 1-32 lowercase letters, digits or hyphens. Start with a letter, end with a letter or digit. 'default' is reserved." 2
 config="environments/$name.tfvars"
-if [[ $command_name == status || $command_name == logs ]]; then
+if [[ $command_name == status ]]; then
+  unset TF_DATA_DIR
+  expected=$(TF_WORKSPACE="$name" terraform output -raw app_count) ||
+    fail "Cannot read the last applied replica count for $name."
+  [[ $expected =~ ^[1-9][0-9]*$ ]] || fail "No deployment found. Try ./devbox create $name"
+  required=(db proxy)
+  for ((i=1; i<=expected; i++)); do
+    required+=("app-$i")
+  done
+  rows=$(docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}')
+  ready=0
+  for service in "${required[@]}"; do
+    container="devbox-$name-$service"
+    details=$(awk -v target="$container" '$1 == target {print}' <<< "$rows")
+    echo "${details:-$container  missing}"
+    if [[ $details == *" Up "*" (healthy)"* ]]; then
+      (( ready += 1 ))
+    fi
+  done
+  echo "$name: $ready/${#required[@]} healthy"
+  (( ready == ${#required[@]} )) || exit 1
+  exit 0
+fi
+if [[ $command_name == logs ]]; then
   rows=$(docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}')
   found=false
   while read -r container details; do
     [[ $container =~ ^devbox-${name}-(app-[0-9]+|db|proxy)$ ]] || continue
     found=true
     echo "$container  $details"
-    if [[ $command_name == logs ]]; then
-      docker logs --tail 50 "$container"
-    fi
+    docker logs --tail 50 "$container"
   done <<< "$rows"
   "$found" || fail "No containers found for $name. Try ./devbox create $name"
   exit 0

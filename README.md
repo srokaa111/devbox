@@ -101,7 +101,7 @@ The helper sets `TF_WORKSPACE` for one command. Each name selects its own state 
 | --- | --- |
 | `./devbox help` | Show commands and arguments |
 | `./devbox list` | List configured environments and container counts, including stopped containers |
-| `./devbox status dev` | Show current Docker states and ports |
+| `./devbox status dev` | Report expected containers, health, missing replicas and ports |
 | `./devbox logs dev` | Print up to 50 recent lines from each container |
 | `./devbox output dev` | Read saved Terraform outputs |
 | `./devbox plan dev` | Preview changes without applying them |
@@ -128,6 +128,44 @@ for i in {1..6}; do curl -fsS http://127.0.0.1:8101; done
 Compare the returned hostnames. Each response includes the environment name and Node.js process uptime in seconds. Use `./devbox output dev` for the URL if you changed the port.
 
 When upgrading an older environment, the first apply rebuilds the app image and replaces the directly published app containers. Their extra host ports disappear. The [proxy module](terraform/modules/proxy) renders the upstream list from Docker container names. Scaling replaces Nginx to load the updated configuration, so the endpoint can briefly be unavailable.
+
+### Health and recovery
+
+Run `./devbox status dev` after provisioning. Allow a few seconds for the first checks. A two-replica deployment has four expected containers. Status uses the last applied Terraform replica count and live Docker status. It exits 0 when all expected containers are healthy and 1 if any are starting, stopped, unhealthy or missing. Older deployments need a reviewed `./devbox create dev` before they have these checks.
+
+| Check | What a successful check means |
+| --- | --- |
+| Node.js | The replica's HTTP server answers `GET /health` with HTTP 200. It has no database dependency. |
+| Nginx | A request through the proxy reaches a responsive replica. Check individual replicas too. |
+| PostgreSQL | `pg_isready` reports that the server accepts TCP connections. This does not verify credentials or application queries. |
+
+Docker runs the checks every five seconds with a three-second timeout and three retries. PostgreSQL gets a 15-second startup grace period. A health check records a result. It cannot restart a process or remove a backend from Nginx. The `unless-stopped` policy restarts a container after its main process exits unexpectedly and respects manual stops. Deleting a container removes that policy along with it.
+
+To see the difference, use a **disposable** named environment with two replicas. The following example assumes a new `lab.tfvars` copied from the dev example, with a unique password and a free port. Wait for healthy status before each experiment.
+
+```bash
+./devbox create lab
+./devbox status lab
+app=devbox-lab-app-1
+
+# Terminate Node inside the test container. Docker restarts the same container.
+docker exec "$app" sh -c 'kill -9 $(pidof node)'
+docker inspect --format '{{.Id}} restarts={{.RestartCount}}' "$app"
+
+# Suspend Node, wait about 30 seconds, then resume it.
+docker exec "$app" sh -c 'kill -STOP $(pidof node)'
+sleep 30
+./devbox status lab || echo "Check the unhealthy replica above"
+docker exec "$app" sh -c 'kill -CONT $(pidof node)'
+
+# Remove only this disposable replica. Terraform detects drift when invoked.
+docker rm -f "$app"
+./devbox plan lab
+./devbox create lab
+./devbox status lab
+```
+
+Terraform does not continuously monitor Docker. The plan previews a replacement for the missing replica. Approving `create` restores it with a new container ID. When finished, `./devbox destroy lab` removes the disposable environment, including its database volume.
 
 ## How standalone mode works
 
