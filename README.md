@@ -206,20 +206,8 @@ Run `./tests/run.sh --fail-after-create` to test cleanup on failure. Expect a de
 
 <p align="right"><a href="#readme-top">Back to top</a></p>
 
-## Contributing
-
-Open an [issue](https://github.com/srokaa111/devbox/issues) to describe a bug or propose a change. For a pull request, fork the repository, create a branch and include the steps you used to verify the change. Run `terraform -chdir=terraform fmt -check -recursive` and `./tests/run.sh` before submitting. Exclude credentials, state and generated files.
-
 ## License
 
 This repository does not currently include a license file.
-
-## Contact
-
-[Sróka András](https://github.com/srokaa111) · [DevBox repository](https://github.com/srokaa111/devbox) · [Issues](https://github.com/srokaa111/devbox/issues)
-
-## Acknowledgments
-
-README structure adapted from [Best-README-Template](https://github.com/othneildrew/Best-README-Template) by [Othneil Drew](https://github.com/othneildrew).
 
 <p align="right"><a href="#readme-top">Back to top</a></p>
