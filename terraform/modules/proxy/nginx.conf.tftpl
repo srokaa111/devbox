@@ -1,0 +1,15 @@
+upstream application {
+    # Share round-robin state across workers and refresh Docker DNS records.
+    zone application 64k;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+%{ for name in upstreams ~}
+    server ${name}:3000 resolve;
+%{ endfor ~}
+}
+
+server {
+    listen 80;
+    location / {
+        proxy_pass http://application;
+    }
+}

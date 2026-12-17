@@ -1,0 +1,4 @@
+# Copy to test.tfvars and set a unique local password.
+app_count      = 1
+app_start_port = 8201
+db_password    = ""

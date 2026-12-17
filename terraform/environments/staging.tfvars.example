@@ -1,0 +1,4 @@
+# Copy to staging.tfvars and set a unique local password.
+app_count      = 3
+app_start_port = 8301
+db_password    = ""

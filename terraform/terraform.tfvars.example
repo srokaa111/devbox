@@ -1,0 +1,8 @@
+# For a new environment, copy this file to terraform.tfvars.
+# Each app uses the next consecutive localhost port.
+app_count      = 2
+app_start_port = 3001
+
+# Set a unique local password before applying. Keep terraform.tfvars out of Git.
+# Changing this value won't reset the password on an existing database volume.
+db_password = ""

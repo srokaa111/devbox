@@ -1,0 +1,4 @@
+# Copy to dev.tfvars and set a unique local password.
+app_count      = 2
+app_start_port = 8101
+db_password    = ""

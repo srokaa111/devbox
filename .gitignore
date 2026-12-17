@@ -8,3 +8,5 @@ node_modules/
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+/.devbox/
+terraform.tfstate.d/
