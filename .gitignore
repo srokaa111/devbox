@@ -1,0 +1,10 @@
+# Local Node.js dependencies and environment settings
+node_modules/
+.env
+
+# Terraform provider cache, state, and local input values
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
