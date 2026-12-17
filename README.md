@@ -1,101 +1,142 @@
-# DevBox
+<a id="readme-top"></a>
 
-DevBox uses Terraform to provision a local Docker environment with a configurable number of Node.js containers and a persistent PostgreSQL database. No cloud account is required.
+<div align="center">
+  <h1>DevBox</h1>
+  <p>Run isolated development environments on one Docker host with Terraform and Bash.</p>
+  <p><a href="#getting-started"><strong>Get started »</strong></a></p>
+  <p>
+    <a href="#usage">Try the demo</a> ·
+    <a href="docs/operations.md">Operations guide</a> ·
+    <a href="https://github.com/srokaa111/devbox/issues/new?labels=bug">Report a bug</a> ·
+    <a href="https://github.com/srokaa111/devbox/issues/new?labels=enhancement">Request a feature</a>
+  </p>
+</div>
 
-Each HTTP request returns the hostname of the container that answered. You can see which replica is running on each port and watch Terraform add a third replica without disturbing the first two. The database runs independently, so you can test persistence without adding database code to the server.
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li><a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#built-with">Built With</a></li>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#why-terraform">Why Terraform</a></li>
+      </ul>
+    </li>
+    <li><a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation">Installation</a></li>
+      </ul>
+    </li>
+    <li><a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#cli-reference">CLI reference</a></li>
+        <li><a href="#environment-configuration">Environment configuration</a></li>
+        <li><a href="#health-and-recovery">Health and recovery</a></li>
+        <li><a href="#infrastructure-tests">Infrastructure tests</a></li>
+        <li><a href="#security-and-limitations">Security and limitations</a></li>
+      </ul>
+    </li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
 
-## Quick start
+## About The Project
 
-Install Git, Terraform **1.9 or later**, and Docker Engine with Linux containers. On Windows, start Docker Desktop. The first run needs internet access to download the Docker provider and any missing images. Node.js and PostgreSQL run inside Docker.
+DevBox lets you run development, testing and staging side by side on a laptop. Each environment gets a local URL, an Nginx reverse proxy, a configurable number of Node.js replicas and its own PostgreSQL data volume. No cloud account is required.
 
-The quick start uses PowerShell and the default Terraform workspace. To run multiple deployments, follow [Named environments](#named-environments) instead.
+I built DevBox to learn how infrastructure changes behave after the first deployment. You can scale one environment while another serves traffic, delete a container and inspect Terraform's recovery plan, or replace a database container and check that its data survives.
 
-### 1. Get the project
+### Built With
 
-```powershell
-git clone https://github.com/srokaa111/devbox.git
-cd devbox/terraform
-docker version
-terraform version
+| Technology | Role |
+| --- | --- |
+| [Terraform](https://developer.hashicorp.com/terraform) and the [Docker provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest) | Provision resources and track each environment in a separate local workspace |
+| [Docker](https://www.docker.com/) | Run Linux containers with dedicated bridge networks and named volumes |
+| [Bash](https://www.gnu.org/software/bash/) | Manage environments and run integration tests |
+| [Nginx](https://nginx.org/) | Distribute requests across replicas using round robin |
+| [Node.js](https://nodejs.org/) | Report hostname, environment and process uptime through a small HTTP server |
+| [PostgreSQL](https://www.postgresql.org/) | Demonstrate persistent storage and database readiness |
+
+### Architecture
+
+```mermaid
+flowchart LR
+    CLI["./devbox create dev"] --> TF["Terraform"]
+    TF --> State[("Local state · dev")]
+    TF --> Engine["Docker Engine"]
+    Engine -. provisions .-> Net
+    Client["localhost:8101"] --> Proxy
+    subgraph Net["devbox-dev-network"]
+        Proxy["Nginx :80"] --> A["Node.js replica 1 :3000"]
+        Proxy --> B["Node.js replica 2 :3000"]
+        DB["PostgreSQL :5432"]
+    end
+    DB --> Volume[("devbox-dev-postgres-data")]
 ```
 
-Check that `docker version` shows both a client and a server. Run the remaining commands from `terraform/`.
+The [root configuration](terraform/main.tf) connects four modules. The [network](terraform/modules/network) supplies a private bridge. The [application](terraform/modules/application) supplies container names to the [proxy](terraform/modules/proxy), which renders its [upstream list](terraform/modules/proxy/nginx.conf.tftpl). The [database](terraform/modules/postgres) runs independently. The demo app makes no SQL queries.
 
-### 2. Configure a new environment
+### Why Terraform
 
-If you already have `terraform.tfvars`, keep it and skip the copy.
+Docker Compose would be simpler for running a single local stack. Terraform makes the lifecycle of the stack visible. A plan shows which resources will change, a workspace records which objects belong to an environment, and [moved blocks](terraform/moved.tf) preserve resource identities when code moves into modules. DevBox also prefixes Docker names because separate state files alone cannot prevent naming conflicts on a shared engine.
 
-```powershell
-Copy-Item terraform.tfvars.example terraform.tfvars
-```
+<p align="right"><a href="#readme-top">Back to top</a></p>
 
-Open `terraform.tfvars` and set `db_password` to a unique local password. The blank value in the [example](terraform/terraform.tfvars.example) intentionally fails validation.
+## Getting Started
 
-| Input | Default | Purpose |
-| --- | --- | --- |
-| `app_count` | `2` | Number of application containers, at least one |
-| `app_start_port` | `3001` | First localhost port. Each replica uses the next port, up to 65535 |
-| `db_password` | Required | Initial password for the PostgreSQL administrator `devbox` |
+### Prerequisites
 
-Keep `terraform.tfvars`, state files and their backups private. Terraform redacts the password in normal CLI output, but local state and Docker container settings can contain it. Git ignores the local values and state files.
+- Git and Bash, including Git Bash on Windows
+- Terraform 1.9 or later
+- A running Docker Engine with Linux containers, or Docker Desktop
+- OpenSSL for generated passwords and curl for the demo and tests
 
-### 3. Provision DevBox
+Use the same local Docker engine for Terraform and the Docker CLI. The first run downloads the [locked provider](terraform/.terraform.lock.hcl) and any missing images. Node.js, Nginx and PostgreSQL run inside Docker.
 
-```powershell
-terraform init
-terraform validate
-terraform plan
-terraform apply
-```
+### Installation
 
-A fresh setup with the defaults adds **seven resources**. Review the plan and enter `yes` to apply. Terraform prints the app count, URLs and internal database connection details.
-
-### 4. Verify the environment
-
-```powershell
-terraform output app_urls
-Invoke-RestMethod http://127.0.0.1:3001
-Invoke-RestMethod http://127.0.0.1:3002
-```
-
-With the default ports, expect these responses.
-
-```text
-Hello from devbox-app-1
-Hello from devbox-app-2
-```
-
-PostgreSQL may take a few seconds to initialize. Once `pg_isready` reports that it accepts connections, run the query.
-
-```powershell
-docker exec devbox-db pg_isready -U devbox -d devbox
-docker exec devbox-db psql -U devbox -d devbox -c 'SELECT current_database(), current_user;'
-```
-
-Both columns should return `devbox`. Run `terraform plan` again to confirm there are no pending changes.
-
-## Named environments
-
-Run `./devbox` from the **repository root** in Bash (Git Bash on Windows). Terraform and the Docker CLI must target the same local Docker engine. Use OpenSSL to generate passwords automatically, or prepare the local files yourself.
-
-| Environment | Replicas | Localhost ports |
-| --- | ---: | --- |
-| dev | 2 | 8101 |
-| test | 1 | 8201 |
-| staging | 3 | 8301 |
-
-On first create, DevBox copies the matching example to `terraform/environments/NAME.tfvars` and generates a random password. Existing local files are preserved. For a custom environment, copy an example to the matching filename, set a unique password and choose free ports. Keep all three settings in the file because Terraform also reads the standalone `terraform.tfvars` if present.
+Clone the repository and run the CLI from its root. The dev example needs localhost port 8101.
 
 ```bash
+git clone https://github.com/srokaa111/devbox.git
+cd devbox
+docker version
+terraform version
 ./devbox create dev
+```
+
+On first creation, DevBox copies the [dev example](terraform/environments/dev.tfvars.example) to `terraform/environments/dev.tfvars` and generates a database password. Review the plan and type `yes` to apply. Existing local files are preserved.
+
+```bash
 ./devbox status dev
+curl -fsS http://127.0.0.1:8101/health
+```
+
+Allow a few seconds for the checks to run. The default dev environment should report `4/4 healthy` and the HTTP endpoint should return `{"status":"ok"}`.
+
+For the original PowerShell setup with direct access to each replica, see [standalone mode](docs/operations.md#standalone-mode).
+
+<p align="right"><a href="#readme-top">Back to top</a></p>
+
+## Usage
+
+Send six requests to the same URL. Compare the hostnames, then add a replica and repeat the loop.
+
+```bash
+for i in {1..6}; do curl -fsS http://127.0.0.1:8101/; done
 ./devbox scale dev 3
+./devbox status dev
 ./devbox plan dev
 ```
 
-Replace `dev` with `test`, `staging` or another lowercase name with a matching file. Use 1–32 letters, digits or hyphens, beginning with a letter and ending with a letter or digit. The name `default` is reserved for the original deployment.
+The URL stays the same. Scaling replaces Nginx to load the new upstream list, so requests may briefly fail. Once the environment is healthy, a fresh plan should show no pending changes.
 
-The helper sets `TF_WORKSPACE` for one command. Each name selects its own state under `terraform/terraform.tfstate.d/<name>/`, Docker network, containers, image tag and database volume. Keep the state directory local and intact. Workspaces share the same Docker engine and user permissions.
+### CLI reference
 
 | Command | Purpose |
 | --- | --- |
@@ -109,122 +150,76 @@ The helper sets `TF_WORKSPACE` for one command. Each name selects its own state 
 | `./devbox scale dev 3` | Persist three replicas and apply the reviewed plan |
 | `./devbox destroy dev` | Remove the environment and its database volume |
 
-Review the **whole plan** before typing `yes`. Scaling also applies other pending changes. DevBox updates the numeric `app_count` in your local file after approval. Cancellation or a failed plan leaves the count unchanged. If apply fails, the new count remains the target. Fix the issue, run `./devbox plan dev`, then retry with `./devbox create dev`. To reverse the change, scale to the previous count.
+**Destroying an environment deletes its PostgreSQL volume and all records in it.** The local configuration file remains available for recreation.
 
-Reserve one free localhost port per named environment. The helper checks common Docker port bindings, but other host processes can still occupy ports. Exit codes are 0 for success, 2 for usage errors and 3 for cancelled changes. Other failures return a nonzero status. Interrupted runs can leave a private directory under `.devbox/operation`. Only remove it after confirming that no operation is running. It may contain passwords and a saved plan.
+### Environment configuration
 
-**Destroying an environment deletes its database volume.** Run `./devbox destroy test` to remove only test after reviewing the plan. The configuration remains available for recreation. Use the CLI for named environments throughout. The standalone commands below still run from `terraform/` in the default workspace.
+| Example | Replicas | Local URL |
+| --- | ---: | --- |
+| [dev](terraform/environments/dev.tfvars.example) | 2 | http://127.0.0.1:8101 |
+| [test](terraform/environments/test.tfvars.example) | 1 | http://127.0.0.1:8201 |
+| [staging](terraform/environments/staging.tfvars.example) | 3 | http://127.0.0.1:8301 |
 
-### Round-robin routing
+For a custom environment, copy an example to `terraform/environments/NAME.tfvars`. Set `app_count` to a positive integer, `app_start_port` to a free localhost port and `db_password` to a unique password. Use 1–32 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit. The name `default` is reserved.
 
-Named environments expose only Nginx on `app_start_port`. For dev, requests go from `127.0.0.1:8101` through Nginx to the application containers on port 3000. PostgreSQL stays internal.
-
-```bash
-./devbox plan dev
-./devbox create dev
-for i in {1..6}; do curl -fsS http://127.0.0.1:8101; done
-```
-
-Compare the returned hostnames. Each response includes the environment name and Node.js process uptime in seconds. Use `./devbox output dev` for the URL if you changed the port.
-
-When upgrading an older environment, the first apply rebuilds the app image and replaces the directly published app containers. Their extra host ports disappear. The [proxy module](terraform/modules/proxy) renders the upstream list from Docker container names. Scaling replaces Nginx to load the updated configuration, so the endpoint can briefly be unavailable.
+The CLI selects the matching workspace for each command. Scaling writes the approved replica count to the local file. If an apply fails partway through, the desired count remains available for a retry. See the [operations guide](docs/operations.md) for recovery steps and troubleshooting.
 
 ### Health and recovery
 
-Run `./devbox status dev` after provisioning. Allow a few seconds for the first checks. A two-replica deployment has four expected containers. Status uses the last applied Terraform replica count and live Docker status. It exits 0 when all expected containers are healthy and 1 if any are starting, stopped, unhealthy or missing. Older deployments need a reviewed `./devbox create dev` before they have these checks.
-
-| Check | What a successful check means |
+| Event | What happens |
 | --- | --- |
-| Node.js | The replica's HTTP server answers `GET /health` with HTTP 200. It has no database dependency. |
-| Nginx | A request through the proxy reaches a responsive replica. Check individual replicas too. |
-| PostgreSQL | `pg_isready` reports that the server accepts TCP connections. This does not verify credentials or application queries. |
+| Node exits unexpectedly | Docker's `unless-stopped` policy restarts the same container. |
+| A process stops responding | Docker marks the container unhealthy after repeated failed checks. Health checks alone do not restart it. |
+| A replica is deleted | `status` reports it missing. `plan` detects drift when invoked. Approving `create` restores it with a new container ID. |
+| PostgreSQL is replaced | The new container mounts the existing volume. Its original credentials still apply. |
 
-Docker runs the checks every five seconds with a three-second timeout and three retries. PostgreSQL gets a 15-second startup grace period. A health check records a result. It cannot restart a process or remove a backend from Nginx. The `unless-stopped` policy restarts a container after its main process exits unexpectedly and respects manual stops. Deleting a container removes that policy along with it.
+Terraform does not continuously monitor Docker. The [recovery walkthrough](docs/operations.md#health-and-recovery) demonstrates each application failure in a disposable environment.
 
-To see the difference, use a **disposable** named environment with two replicas. The following example assumes a new `lab.tfvars` copied from the dev example, with a unique password and a free port. Wait for healthy status before each experiment.
+### Infrastructure tests
 
 ```bash
-./devbox create lab
-./devbox status lab
-app=devbox-lab-app-1
-
-# Terminate Node inside the test container. Docker restarts the same container.
-docker exec "$app" sh -c 'kill -9 $(pidof node)'
-docker inspect --format '{{.Id}} restarts={{.RestartCount}}' "$app"
-
-# Suspend Node, wait about 30 seconds, then resume it.
-docker exec "$app" sh -c 'kill -STOP $(pidof node)'
-sleep 30
-./devbox status lab || echo "Check the unhealthy replica above"
-docker exec "$app" sh -c 'kill -CONT $(pidof node)'
-
-# Remove only this disposable replica. Terraform detects drift when invoked.
-docker rm -f "$app"
-./devbox plan lab
-./devbox create lab
-./devbox status lab
+./tests/run.sh
 ```
 
-Terraform does not continuously monitor Docker. The plan previews a replacement for the missing replica. Approving `create` restores it with a new container ID. When finished, `./devbox destroy lab` removes the disposable environment, including its database volume.
+The [Bash suite](tests/run.sh) creates two disposable environments with separate state, credentials and ports. It checks isolation, idempotency, scaling, routing, process recovery, drift repair and PostgreSQL persistence. Allow several minutes. Exit code 0 means the checks and cleanup passed.
 
-## How standalone mode works
+In a local run, six requests reached replicas `1 2 1 2 1 2`. After scaling, nine requests reached `1 2 3 1 2 3 1 2 3`. The suite also read back the value `42` after replacing the database container. The routing assertion checks that every replica responds, without requiring a particular order or exact distribution.
 
-```text
-Host                        Docker bridge: devbox-network
+Run `./tests/run.sh --fail-after-create` to test cleanup on failure. Expect a deliberate failure, a teardown check and exit code 1. If cleanup fails, the runner prints the retained sandbox path. Use that copy's CLI and test names to recover. A forced termination can bypass cleanup.
 
-127.0.0.1:3001  ─────────►  devbox-app-1:3000  ┐
-                                               ├─ shared Node.js 24 Alpine image
-127.0.0.1:3002  ─────────►  devbox-app-2:3000  ┘
+### Security and limitations
 
-                            devbox-db:5432  ─────►  devbox-postgres-data
-                            PostgreSQL 16 Alpine    named volume
-```
+- Only Nginx publishes a loopback port in named environments. Workspaces share one Docker host and its permissions. A host failure affects every environment.
+- Keep `.tfvars` files, state, saved plans and `.devbox/` private. Terraform can store credentials in state even when terminal output redacts them.
+- PostgreSQL uses `db_password` during initialization. Changing the file alone does not rotate an existing database password. Back up important data separately before teardown.
 
-- **Networking.** Each app listens on port 3000 inside its container. Docker publishes a different loopback port for each instance. Containers on the bridge can reach `devbox-db:5432`. The database has no published host port.
-- **Image builds.** Terraform hashes [server.js](app/server.js), the [Dockerfile](app/Dockerfile) and [.dockerignore](app/.dockerignore). Editing one triggers a rebuild on the next apply. Include any new source files in both the Docker build and the image triggers.
-- **Storage.** PostgreSQL writes to `/var/lib/postgresql/data` on a named volume. Replacing the container preserves the data while the volume exists. Changing `db_password` alone won't rotate the password of an initialized database.
+<p align="right"><a href="#readme-top">Back to top</a></p>
 
-## Scale the standalone app
+## Roadmap
 
-Set `app_count = 3` in `terraform.tfvars`, then review and apply the change.
+- [x] Provision isolated environments with reusable Terraform modules
+- [x] Add persistent scaling, load balancing and health reporting
+- [x] Automate failure and recovery tests
+- [ ] Verify traffic distribution within a defined tolerance
+- [ ] Add PostgreSQL backup and restore commands
+- [ ] Run automated checks in GitHub Actions
 
-```powershell
-terraform plan
-terraform apply
-terraform output app_urls
-```
+<p align="right"><a href="#readme-top">Back to top</a></p>
 
-Starting from the defaults, the plan adds one container. The third instance responds at [127.0.0.1:3003](http://127.0.0.1:3003). Set the count back to `2` and apply again to remove it. The database and volume stay in place.
+## Contributing
 
-## Terraform files
+Open an [issue](https://github.com/srokaa111/devbox/issues) to describe a bug or propose a change. For a pull request, fork the repository, create a branch and include the steps you used to verify the change. Run `terraform -chdir=terraform fmt -check -recursive` and `./tests/run.sh` before submitting. Exclude credentials, state and generated files.
 
-| File | Purpose |
-| --- | --- |
-| [versions.tf](terraform/versions.tf) | Declares the Terraform version and Docker provider constraint |
-| [.terraform.lock.hcl](terraform/.terraform.lock.hcl) | Records the selected provider version and checksums |
-| [main.tf](terraform/main.tf) | Connects the network, application and PostgreSQL modules |
-| [modules/network](terraform/modules/network) | Creates the shared bridge network |
-| [modules/application](terraform/modules/application) | Builds the app image and runs replicas on the bridge network |
-| [modules/postgres](terraform/modules/postgres) | Manages the database image, container and persistent volume |
-| [moved.tf](terraform/moved.tf) | Maps original resource addresses to their locations inside the modules |
-| [variables.tf](terraform/variables.tf) | Defines defaults and validates inputs |
-| [outputs.tf](terraform/outputs.tf) | Builds the URL map and reports database connection details |
+## License
 
-## Troubleshooting
+This repository does not currently include a license file.
 
-| Symptom | What to check |
-| --- | --- |
-| Docker connection fails | Start Docker Desktop or Docker Engine and verify the server appears in `docker version`. |
-| Port already allocated | Pick a free consecutive range with `app_start_port`, then review the plan before applying. |
-| Container name already in use | Check `docker ps -a` and `terraform state list`. Use the original working directory and state if DevBox already exists. |
-| Database is still starting | Check `docker logs devbox-db` and retry `pg_isready`. |
+## Contact
 
-## Clean up
+[Sróka András](https://github.com/srokaa111) · [DevBox repository](https://github.com/srokaa111/devbox) · [Issues](https://github.com/srokaa111/devbox/issues)
 
-**Back up any database data you want to keep.** Destroying DevBox removes its containers, network and database volume, including all PostgreSQL records.
+## Acknowledgments
 
-```powershell
-terraform destroy
-```
+README structure adapted from [Best-README-Template](https://github.com/othneildrew/Best-README-Template) by [Othneil Drew](https://github.com/othneildrew).
 
-Review the destruction plan before confirming. The PostgreSQL image stays cached for reuse. Your local `terraform.tfvars` also remains available for the next setup.
+<p align="right"><a href="#readme-top">Back to top</a></p>
